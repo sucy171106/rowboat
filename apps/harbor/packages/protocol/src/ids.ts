@@ -95,8 +95,17 @@ export function messageUrl(orgAddress: string, spaceId: SpaceId, messageId: Mess
 export function changeSetUrl(orgAddress: string, spaceId: SpaceId, changeSetId: ChangeSetId): string {
   return `${spaceUrl(orgAddress, spaceId)}/c/${changeSetId}`;
 }
-export function blobLinkUrl(orgAddress: string, spaceId: SpaceId, hash: BlobHash, name?: string): string {
-  const query = name ? `?name=${encodeURIComponent(name)}` : '';
+export function blobLinkUrl(
+  orgAddress: string,
+  spaceId: SpaceId,
+  hash: BlobHash,
+  name?: string,
+  dims?: { width: number; height: number },
+): string {
+  const parts: string[] = [];
+  if (name) parts.push(`name=${encodeURIComponent(name)}`);
+  if (dims && dims.width > 0 && dims.height > 0) parts.push(`w=${dims.width}`, `h=${dims.height}`);
+  const query = parts.length > 0 ? `?${parts.join('&')}` : '';
   return `${spaceUrl(orgAddress, spaceId)}/b/${hash}${query}`;
 }
 export function memberUrl(orgAddress: string, memberId: MemberId): string {

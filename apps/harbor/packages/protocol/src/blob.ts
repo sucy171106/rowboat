@@ -28,6 +28,16 @@ export const BlobInfo = z.object({
 });
 export type BlobInfo = z.infer<typeof BlobInfo>;
 
+/** A blob attached to a message at post time (phase 2 of upload, spec §6). */
+export const MessageAttachmentInput = z.object({
+  hash: BlobHash,
+  name: z.string().trim().min(1).max(255).optional(),
+});
+export type MessageAttachmentInput = z.infer<typeof MessageAttachmentInput>;
+
+/** Maximum number of blob attachments per message. */
+export const MAX_MESSAGE_ATTACHMENTS = 20;
+
 // Link labels can be prose; saves need a suffix from the stored MIME
 // (2026-11-06). Preserve explicit extensions and unknown types.
 const DOWNLOAD_EXTENSIONS: Readonly<Record<string, string>> = {

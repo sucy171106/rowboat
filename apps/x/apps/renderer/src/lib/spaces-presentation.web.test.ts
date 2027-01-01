@@ -37,9 +37,21 @@ describe('blob URLs in the web app', () => {
     it('are what wire blob links in a body rewrite to', async () => {
         const { rewriteBlobLinks, registerOrgOrigin } = await import('./spaces-presentation')
         registerOrgOrigin('acme', 'https://acme.spaces.test')
-        const body = `![x](https://acme.spaces.test/s/${SPACE}/b/${hash}?name=x.png)`
+        const body = `[https://acme.spaces.test/s/${SPACE}/b/${hash}?name=x.png]`
         expect(rewriteBlobLinks(body, { orgId: 'acme', orgAddress: 'acme.spaces.test', spaceId: SPACE } as never))
             .toContain(`https://acme.spaces.test/v1/spaces/${SPACE}/blobs/${hash}`)
+    })
+
+    it('rewrites http and https wire blob links for self-hosted org addresses only', async () => {
+        const { rewriteBlobLinks, registerOrgOrigin } = await import('./spaces-presentation')
+        registerOrgOrigin('dev', 'http://10.126.126.56:5174')
+        const refs = { orgId: 'dev', orgAddress: '10.126.126.56:5174', spaceId: SPACE } as never
+        const httpsWire = `![shot.png](https://10.126.126.56:5174/s/${SPACE}/b/${hash}?name=shot.png&w=1440&h=900)`
+        const httpWire = `![shot.png](http://10.126.126.56:5174/s/${SPACE}/b/${hash}?name=shot.png&w=1440&h=900)`
+        const foreign = `![x.png](http://evil.example/s/${SPACE}/b/${hash}?name=x.png)`
+        expect(rewriteBlobLinks(httpsWire, refs)).toBe(`![shot.png](http://10.126.126.56:5174/v1/spaces/${SPACE}/blobs/${hash}?name=shot.png&w=1440&h=900)`)
+        expect(rewriteBlobLinks(httpWire, refs)).toBe(`![shot.png](http://10.126.126.56:5174/v1/spaces/${SPACE}/blobs/${hash}?name=shot.png&w=1440&h=900)`)
+        expect(rewriteBlobLinks(foreign, refs)).toBe(foreign)
     })
 
     it('are read with the session cookie', async () => {

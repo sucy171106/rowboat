@@ -143,6 +143,7 @@ describe('agent face (MCP)', () => {
       'update_connection',
       'update_profile',
       'update_task',
+      'upload_blob',
       'vote_poll',
       'whoami',
     ]);
@@ -533,6 +534,61 @@ describe('agent face (MCP)', () => {
     expect(result.isError).toBe(true);
     const text = (result.content as Array<{ text: string }>)[0]!.text;
     expect(JSON.parse(text)).toMatchObject({ code: 'not_found', retryable: false });
+    await client.close();
+  });
+
+  it('upload_blob stores an image and post_message attachments embeds its canonical link with dims', async () => {
+    const client = await mcpClient('dev-harsh');
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const uploaded = (await client.callTool({
+      name: 'upload_blob',
+      arguments: { spaceId, dataBase64: pngBase64, name: 'pixel.png' },
+    })).structuredContent as { blob: { hash: string; size: number; mime: string; width?: number; height?: number }; url: string; markdown: string };
+    expect(uploaded.blob.mime).toBe('image/png');
+    expect(uploaded.blob.width).toBe(1);
+    expect(uploaded.blob.height).toBe(1);
+    expect(uploaded.url).toContain(`/s/${spaceId}/b/${uploaded.blob.hash}`);
+    expect(uploaded.url).toContain('w=1&h=1');
+    expect(uploaded.markdown).toBe(`![pixel.png](${uploaded.url})`);
+
+    // Attachment-only message (no body text) succeeds and embeds canonical image markdown
+    const posted = (await client.callTool({
+      name: 'post_message',
+      arguments: { spaceId, attachments: [{ hash: uploaded.blob.hash, name: 'pixel.png' }] },
+    })).structuredContent as { messageId: string };
+    expect(posted.messageId).toBeTruthy();
+
+    const stream = await fetch(`${harbor.url}/v1/spaces/${spaceId}/stream`, {
+      headers: { authorization: 'Bearer dev-harsh' },
+    }).then((r) => r.json() as Promise<{ messages: Array<{ id: string; body: string }> }>);
+    const msg = stream.messages.find((m) => m.id === posted.messageId);
+    expect(msg?.body).toBe(`![pixel.png](${uploaded.url})`);
+
+    // Caption + attachment keeps caption above attachment
+    const withCaption = (await client.callTool({
+      name: 'post_message',
+      arguments: { spaceId, body: 'Latest screenshot', attachments: [{ hash: uploaded.blob.hash, name: 'pixel.png' }] },
+    })).structuredContent as { messageId: string };
+    const stream2 = await fetch(`${harbor.url}/v1/spaces/${spaceId}/stream`, {
+      headers: { authorization: 'Bearer dev-harsh' },
+    }).then((r) => r.json() as Promise<{ messages: Array<{ id: string; body: string }> }>);
+    const msg2 = stream2.messages.find((m) => m.id === withCaption.messageId);
+    expect(msg2?.body).toBe(`Latest screenshot\n\n![pixel.png](${uploaded.url})`);
+
+    // Unuploaded hash is rejected
+    const missing = await client.callTool({
+      name: 'post_message',
+      arguments: { spaceId, attachments: [{ hash: 'f'.repeat(64), name: 'ghost.png' }] },
+    });
+    expect(missing.isError).toBe(true);
+
+    // Invalid base64 is rejected
+    const badB64 = await client.callTool({
+      name: 'upload_blob',
+      arguments: { spaceId, dataBase64: '!!!not-base64!!!' },
+    });
+    expect(badB64.isError).toBe(true);
+
     await client.close();
   });
 

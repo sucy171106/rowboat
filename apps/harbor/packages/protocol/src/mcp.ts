@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { SlackSuggestion, ReviewSlackSuggestion, SlackPeoplePreview, SlackProfileLink, LinkSlackProfileInput, StartSlackImportInput, SlackImportJob, SlackImportPreview, SlackPreviewInput } from './slack-import.js';
 import { MENTION_GRAMMAR } from './mentions.js';
 import { ActivityKind, NewPoll, ThreadListing } from './api.js';
+import { BlobInfo, MAX_MESSAGE_ATTACHMENTS, MessageAttachmentInput } from './blob.js';
 import { CalendarEntryPatch, CalendarOccurrence, NewCalendarEntry } from './calendar.js';
 import { NewTask, TaskPatch, TaskRefInfo } from './task.js';
 import { CHARTER_MAX, ChartTemplateId } from './chart.js';
@@ -734,7 +735,13 @@ export const postMessage = tool({
     calendarEntryId: CalendarEntryId.optional(),
     /** In place of threadRoot: reply in this task's thread, starting it if there is none (2026-12-01). */
     taskId: TaskId.optional(),
-    body: z.string().min(1).max(65_536),
+    body: z.string().max(65_536).optional(),
+    /**
+     * Blobs already uploaded to this space (via upload_blob or PUT /v1/spaces/:spaceId/blobs) to
+     * attach to this message. Harbor verifies each hash belongs to the space and embeds its
+     * canonical image/file link with authoritative mime and pixel dimensions.
+     */
+    attachments: z.array(MessageAttachmentInput).max(MAX_MESSAGE_ATTACHMENTS).optional(),
     /** One or two lines with the outcome of a long body; shown first (2026-10-25). */
     summary: z.string().min(1).max(1_000).optional(),
     poll: NewPoll.optional(),
@@ -742,7 +749,10 @@ export const postMessage = tool({
     agentOptions: z.record(MemberId, InvocationOptionValues).optional(),
     /** Start a session with this new root (2026-11-05): its title. Not on a reply. */
     session: SessionMark.optional(),
-  }),
+  }).refine(
+    (m) => (m.body !== undefined && m.body.length > 0) || (m.attachments !== undefined && m.attachments.length > 0),
+    { message: 'provide a non-empty body or at least one attachment', path: ['body'] },
+  ),
   output: z.object({
     messageId: MessageId,
     threadRoot: MessageId.optional(),
@@ -1249,6 +1259,30 @@ export const listArchivedThreads = tool({
 // is the file's display name — create_asset names it, move_asset renames it,
 // nothing else reads it.
 
+export const uploadBlob = tool({
+  name: 'upload_blob',
+  description:
+    "Upload binary bytes (e.g. an image or file, base64-encoded) to a space's blob store. " +
+    'Returns the content-addressed blob metadata ({hash, size, mime, width?, height?}), its canonical ' +
+    'space blob URL, and ready-to-use markdown. Uploading alone publishes nothing: reference the hash ' +
+    'via post_message `attachments` (or embed the returned markdown), or pass it as `blob` to ' +
+    'create_asset / propose_change.',
+  input: z.object({
+    spaceId: SpaceId,
+    /** Base64-encoded file bytes. */
+    dataBase64: z.string().min(1),
+    /** Optional display filename (e.g. "screenshot.png"). */
+    name: z.string().trim().min(1).max(255).optional(),
+    /** Advisory MIME type (server sniffs magic bytes for images/PDFs). */
+    mimeType: z.string().min(1).max(255).optional(),
+  }),
+  output: z.object({
+    blob: BlobInfo,
+    url: z.string(),
+    markdown: z.string(),
+  }),
+});
+
 export const createAsset = tool({
   name: 'create_asset',
   description:
@@ -1589,6 +1623,7 @@ export const mcpTools = [
   listArchivedThreads,
   setSession,
   listMyThreads,
+  uploadBlob,
   createAsset,
   readAsset,
   proposeChange,
