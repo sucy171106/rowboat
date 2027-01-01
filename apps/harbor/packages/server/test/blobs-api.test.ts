@@ -381,6 +381,48 @@ describe('blob uploads over the render face', () => {
     const mine = await ramnique.get(`/v1/spaces/${spaceId}/history?assetId=${homePngId}`);
     expect((mine.body.changeSets as ChangeSet[]).map((cs) => cs.resultVersion)).toEqual([3, 2, 1]);
   });
+
+  it('postMessage attaches uploaded blobs by hash and rejects unuploaded hashes', async () => {
+    const hash = blobHash(PNG_1PX);
+    const posted = await ramnique.post(`/v1/spaces/${spaceId}/messages`, {
+      body: 'Screenshot attached',
+      attachments: [{ hash, name: 'screen.png' }],
+      actingMode: 'direct',
+    });
+    expect(posted.status).toBe(200);
+    expect(posted.body.message.body).toBe(
+      `Screenshot attached\n\n![screen.png](https://${harbor.address}/s/${spaceId}/b/${hash}?name=screen.png&w=1&h=1)`,
+    );
+
+    // Attachment-only message (empty body) is allowed
+    const onlyImg = await ramnique.post(`/v1/spaces/${spaceId}/messages`, {
+      attachments: [{ hash, name: 'only.png' }],
+      actingMode: 'direct',
+    });
+    expect(onlyImg.status).toBe(200);
+    expect(onlyImg.body.message.body).toBe(
+      `![only.png](https://${harbor.address}/s/${spaceId}/b/${hash}?name=only.png&w=1&h=1)`,
+    );
+
+    // Non-image attachment renders as file link without leading exclamation mark
+    const csvHash = blobHash(CSV_BYTES);
+    const withCsv = await ramnique.post(`/v1/spaces/${spaceId}/messages`, {
+      attachments: [{ hash: csvHash, name: 'metrics.csv' }],
+      actingMode: 'direct',
+    });
+    expect(withCsv.status).toBe(200);
+    expect(withCsv.body.message.body).toBe(
+      `[metrics.csv](https://${harbor.address}/s/${spaceId}/b/${csvHash}?name=metrics.csv)`,
+    );
+
+    // Unuploaded blob hash is refused
+    const missing = await ramnique.post(`/v1/spaces/${spaceId}/messages`, {
+      attachments: [{ hash: 'e'.repeat(64), name: 'missing.png' }],
+      actingMode: 'direct',
+    });
+    expect(missing.status).toBe(400);
+    expect(missing.body.code).toBe('invalid_request');
+  });
 });
 
 describe('upload size cap', () => {

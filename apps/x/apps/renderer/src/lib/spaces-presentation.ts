@@ -252,7 +252,7 @@ export const isBlobAppUrl = (url: string): boolean => (LOCAL_RUNTIME ? url.start
  * space's, since the body is read inside it.
  */
 export function rewriteBlobLinks(body: string, refs: SpaceRefs): string {
-    const re = /https:\/\/([a-z0-9.-]+(?::\d+)?)\/s\/([0-9A-HJKMNP-TV-Z]{26})\/b\/([0-9a-f]{64})/gi
+    const re = /https?:\/\/([a-z0-9.-]+(?::\d+)?)\/s\/([0-9A-HJKMNP-TV-Z]{26})\/b\/([0-9a-f]{64})/gi
     const parts = body.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/g)
     return parts
         .map((part, i) => {

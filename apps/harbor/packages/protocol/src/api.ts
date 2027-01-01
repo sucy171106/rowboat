@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { SlackSuggestion, ReviewSlackSuggestion, SlackPeoplePreview, SlackProfileLink, LinkSlackProfileInput, StartSlackImportInput, SlackImportJob, SlackImportPreview } from './slack-import.js';
-import { BlobInfo } from './blob.js';
+import { BlobInfo, MAX_MESSAGE_ATTACHMENTS, MessageAttachmentInput } from './blob.js';
 import {
   Asset,
   ChangeSet,
@@ -125,7 +125,13 @@ const NewMessage = z.object({
   taskId: TaskId.optional(),
   /** Reply-to-activity-row provenance (root posts only): the change-set this message answers. */
   anchorChangeSetId: ChangeSetId.optional(),
-  body: z.string().min(1).max(65_536),
+  body: z.string().max(65_536).default(''),
+  /**
+   * Blobs already uploaded to this space (via uploadBlob / upload_blob) to attach
+   * to this message. Harbor verifies each hash exists in the space and appends its
+   * canonical blob markdown link (with authoritative mime and image dimensions).
+   */
+  attachments: z.array(MessageAttachmentInput).max(MAX_MESSAGE_ATTACHMENTS).optional(),
   /** A short version of a long body, shown first with "Show more" (2026-10-25). */
   summary: z.string().min(1).max(1_000).optional(),
   /** Present = this message carries a poll (immutable once posted; editMessage refuses). */
@@ -161,7 +167,10 @@ const NewMessage = z.object({
    * reply cannot carry one.
    */
   session: SessionMark.optional(),
-});
+}).refine(
+  (m) => m.body.length > 0 || (m.attachments !== undefined && m.attachments.length > 0),
+  { message: 'message must have a non-empty body or at least one attachment', path: ['body'] },
+);
 
 /**
  * A listTopics entry: the row plus its root message (reply chips, parent

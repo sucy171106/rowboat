@@ -2,9 +2,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { agentOnlyMcpToolNames, mcpTools, NewPoll, type ActingMode, type ReadAssetResult, type ActivityItem, type ActivityKind, type SearchKind, type ReadFormat, relabelMentions, type Message, type Task, type NewTask, type TaskPatch, type TaskStatus, type ChartOp, type ChartTemplateId, type CalendarEntry, type CalendarEntryPatch, type Invocation, type InvocationUpdate, type NewCalendarEntry } from '@rowboat/spaces-protocol';
+import { agentOnlyMcpToolNames, blobDownloadName, blobLinkUrl, mcpTools, NewPoll, type ActingMode, type MessageAttachmentInput, type ReadAssetResult, type ActivityItem, type ActivityKind, type SearchKind, type ReadFormat, relabelMentions, type Message, type Task, type NewTask, type TaskPatch, type TaskStatus, type ChartOp, type ChartTemplateId, type CalendarEntry, type CalendarEntryPatch, type Invocation, type InvocationUpdate, type NewCalendarEntry } from '@rowboat/spaces-protocol';
 import { z } from 'zod';
 import { authenticateRequest, wwwAuthenticate, type OrgAuth } from './auth.js';
+import { blobHash } from './blobs.js';
 import { HarborError } from './errors.js';
 import { publicOriginOf } from './origin.js';
 import type { ActorCtx, HarborService } from './service.js';
@@ -463,6 +464,30 @@ async function dispatch(
       const a = args as { spaceId: string; assetId: string; version?: number };
       return service.readAsset(ctx, a.spaceId, a.assetId, a.version);
     }
+    case 'upload_blob': {
+      const a = args as { spaceId: string; dataBase64: string; name?: string; mimeType?: string };
+      const cleaned = a.dataBase64.replace(/\s+/g, '');
+      if (!cleaned || cleaned.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)) {
+        throw new HarborError('invalid_request', 'dataBase64 must be valid base64');
+      }
+      const bytes = new Uint8Array(Buffer.from(cleaned, 'base64'));
+      if (bytes.byteLength === 0) {
+        throw new HarborError('invalid_request', 'uploaded blob cannot be empty');
+      }
+      const maxBytes = 25 * 1024 * 1024;
+      if (bytes.byteLength > maxBytes) {
+        throw new HarborError('payload_too_large', `blob exceeds the ${maxBytes}-byte MCP upload limit (use PUT /v1/spaces/:spaceId/blobs for larger files)`);
+      }
+      const blob = await service.uploadBlob(ctx, a.spaceId, bytes, {
+        declaredSha256: blobHash(bytes),
+        ...(a.mimeType ? { declaredMime: a.mimeType } : {}),
+      });
+      const displayName = (a.name?.trim() || blobDownloadName(blob.hash.slice(0, 12), blob.mime)).replace(/[\[\]\r\n]/g, ' ').trim() || blob.hash.slice(0, 12);
+      const dims = blob.width !== undefined && blob.height !== undefined ? { width: blob.width, height: blob.height } : undefined;
+      const url = blobLinkUrl(service.org.address, a.spaceId, blob.hash, displayName, dims);
+      const markdown = blob.mime.startsWith('image/') ? `![${displayName}](${url})` : `[${displayName}](${url})`;
+      return { blob, url, markdown };
+    }
     case 'create_asset': {
       const a = args as { spaceId: string; path: string; newContent?: string; blob?: string; reason: string };
       // One-of lives here rather than in the JSON schema (kept plain on purpose).
@@ -526,7 +551,8 @@ async function dispatch(
         threadRoot?: string;
         calendarEntryId?: string;
         taskId?: string;
-        body: string;
+        body?: string;
+        attachments?: MessageAttachmentInput[];
         summary?: string;
         poll?: z.infer<typeof NewPoll>;
         agentOptions?: Record<string, Record<string, string | boolean>>;
@@ -536,7 +562,8 @@ async function dispatch(
         ...(a.threadRoot ? { threadRoot: a.threadRoot } : {}),
         ...(a.calendarEntryId ? { calendarEntryId: a.calendarEntryId } : {}),
         ...(a.taskId ? { taskId: a.taskId } : {}),
-        body: a.body,
+        body: a.body ?? '',
+        ...(a.attachments !== undefined ? { attachments: a.attachments } : {}),
         ...(a.summary ? { summary: a.summary } : {}),
         ...(a.poll !== undefined ? { poll: a.poll } : {}),
         ...(a.agentOptions ? { agentOptions: a.agentOptions } : {}),

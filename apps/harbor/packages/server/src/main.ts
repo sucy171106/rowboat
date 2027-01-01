@@ -170,6 +170,7 @@ const harbor = await startHarbor({
     ? { consent: { publishableKey: process.env.AUTH_PUBLISHABLE_KEY } }
     : {}),
   orgName: process.env.HARBOR_ORG ?? 'Rowboat Labs (dev)',
+  ...(process.env.HARBOR_ADDRESS ? { address: process.env.HARBOR_ADDRESS } : {}),
   ...(process.env.HARBOR_ALLOWED_DOMAINS
     ? { allowedEmailDomains: process.env.HARBOR_ALLOWED_DOMAINS.split(',').map((d) => d.trim()).filter(Boolean) }
     : {}),

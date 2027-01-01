@@ -1,4 +1,6 @@
 import {
+  blobDownloadName,
+  blobLinkUrl,
   parseMentions,
   stampsEqual,
   type Attribution,
@@ -536,14 +538,39 @@ export class Feed {
    * not at all. `postMessage` is this in a lock of its own. The caller holds
    * `lockedAs` for this actor, and settles the batch once the lock returns.
    */
+  private async resolveBodyWithAttachments(spaceId: string, body: string, attachments?: NewMessage['attachments']): Promise<string> {
+    if (!attachments || attachments.length === 0) {
+      if (body.length === 0) throw new HarborError('invalid_request', 'message must have a non-empty body or at least one attachment');
+      return body;
+    }
+    const lines: string[] = [];
+    for (const att of attachments) {
+      const stored = await this.k.store.getSpaceBlob(spaceId, att.hash);
+      if (!stored) {
+        throw new HarborError('invalid_request', `attachment blob ${att.hash} is not uploaded to this space — call uploadBlob first`);
+      }
+      const rawName = (att.name?.trim() || blobDownloadName(stored.hash.slice(0, 12), stored.mime)).replace(/[\[\]\r\n]/g, ' ').trim() || stored.hash.slice(0, 12);
+      const dims = stored.width !== undefined && stored.height !== undefined ? { width: stored.width, height: stored.height } : undefined;
+      const url = blobLinkUrl(this.k.org.address, spaceId, stored.hash, rawName, dims);
+      lines.push(stored.mime.startsWith('image/') ? `![${rawName}](${url})` : `[${rawName}](${url})`);
+    }
+    const resolved = [body, lines.join('\n')].filter((part) => part.length > 0).join('\n\n');
+    if (resolved.length > 65_536) {
+      throw new HarborError('invalid_request', 'message body with attachments exceeds the 65536-character limit');
+    }
+    return resolved;
+  }
+
   async postWithin(ctx: ActorCtx, space: Space, input: NewMessage, opts: PostOptions, batch: PostBatch): Promise<{ message: Message; invocations: Invocation[] }> {
     const spaceId = space.id;
     const attributed = this.k.attributionOf(ctx, input);
     // A Slack author is provenance on the mirror's own member, as imported history is (2026-11-16): never a Rowboat identity.
     const author: Attribution = opts.slack?.author ? { ...attributed, slack: opts.slack.author } : attributed;
 
-    const stamps = await this.stampsFor(spaceId, input.body);
-    const secrets = await this.secretsFor(ctx, space, input, stamps.members);
+    const body = await this.resolveBodyWithAttachments(spaceId, input.body ?? '', input.attachments);
+    const resolvedInput: NewMessage = { ...input, body };
+    const stamps = await this.stampsFor(spaceId, body);
+    const secrets = await this.secretsFor(ctx, space, resolvedInput, stamps.members);
     // The agents this message invokes are decided in its transaction, so a
     // mention is never lost between the post and the queue (spec §8); their
     // frames leave with the rest, after the commit.
@@ -609,7 +636,7 @@ export class Feed {
           spaceId,
           threadRoot: root.id,
           author,
-          body: input.body,
+          body,
           ...(input.summary ? { summary: input.summary } : {}),
           postedAt: at,
           offset,
@@ -675,7 +702,7 @@ export class Feed {
         id,
         spaceId,
         author,
-        body: input.body,
+        body,
         ...(input.summary ? { summary: input.summary } : {}),
         postedAt: at,
         offset,
